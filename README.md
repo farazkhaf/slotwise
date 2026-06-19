@@ -57,24 +57,3 @@ Webhook setup: see app/routers/webhooks.py and inline comments
     ```bash
     docker-compose run app pytest
 
-
-### 2. `.env.example`
-```bash
-# Database
-DATABASE_URL=postgresql+asyncpg://slotwise:slotwise@db:5432/slotwise
-
-# Redis
-REDIS_URL=redis://redis:6379/0
-
-# Stripe
-STRIPE_SECRET_KEY=sk_test_...
-STRIPE_WEBHOOK_SECRET=whsec_...
-
-# Google Calendar
-GOOGLE_CLIENT_ID=...
-GOOGLE_CLIENT_SECRET=...
-GOOGLE_WEBHOOK_SECRET=your-random-string
-
-# App
-APP_ENV=development
-APP_PORT=8000
