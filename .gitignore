@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.env
+.venv
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Docker
+.docker/
+
+# Alembic
+alembic/versions/*.pyc
+
+# OS
+.DS_Store
