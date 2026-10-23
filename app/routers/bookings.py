@@ -1,52 +1,56 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from uuid import UUID
+from fastapi import APIRouter, Depends
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.database import get_db
-from app.models.availability import AvailabilitySlot, SlotType
-from app.schemas.booking import BookingCreate, BookingRead, BookingCreateResponse
-from app.services.booking_service import create_booking
-from app.services.payment_service import create_checkout_session
 from app.models.booking import Booking
+from app.models.calendar_event import CalendarEventSyncLog
+from app.schemas.availability import AvailabilitySlotRead
+from app.schemas.booking import BookingCreate, BookingRead, BookingCreateResponse
+from app.services.availability import get_available_slots
+from app.services.booking_service import create_booking, cancel_booking
+from app.services.payment_service import create_checkout_session
+from app.services.errors import NotFound
 
 router = APIRouter()
 
 
-@router.get("/availability/{consultant_id}")
-async def get_availability(consultant_id: str, db: AsyncSession = Depends(get_db)):
-    """Return all bookable slots for a consultant."""
-    slots = await db.execute(
-        AvailabilitySlot.__table__.select().where(
-            AvailabilitySlot.consultant_id == consultant_id,
-            AvailabilitySlot.type == SlotType.SLOT,
-            AvailabilitySlot.is_booked == False,
-        )
-    )
-    return slots.scalars().all()
+@router.get("/availability/{consultant_id}", response_model=list[AvailabilitySlotRead])
+async def get_availability(consultant_id: UUID, db: AsyncSession = Depends(get_db)):
+    return await get_available_slots(db, consultant_id)
 
 
-@router.post("/", response_model=BookingCreateResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=BookingCreateResponse, status_code=201)
 async def reserve_slot(booking_in: BookingCreate, db: AsyncSession = Depends(get_db)):
-    """
-    Reserve a slot and create a Stripe Checkout session.
-    Returns the booking details and a payment URL.
-    """
-    booking = await create_booking(db, booking_in)
-    checkout_url = await create_checkout_session(booking, db)
-    return BookingCreateResponse(
-        id=booking.id,
-        consultant_id=booking.consultant_id,
-        slot_id=booking.slot_id,
-        client_email=booking.client_email,
-        client_name=booking.client_name,
-        state=booking.state,
-        created_at=booking.created_at,
-        checkout_url=checkout_url,
-    )
+    async with db.begin():
+        booking = await create_booking(db, booking_in)
+        checkout_url = await create_checkout_session(booking, db)
+        response = BookingCreateResponse(
+            **BookingRead.model_validate(booking).model_dump(), checkout_url=checkout_url,
+        )
+    return response
 
 
 @router.get("/{booking_id}", response_model=BookingRead)
-async def get_booking(booking_id: str, db: AsyncSession = Depends(get_db)):
+async def get_booking(booking_id: UUID, db: AsyncSession = Depends(get_db)):
     booking = await db.get(Booking, booking_id)
-    if not booking:
-        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking is None:
+        raise NotFound("Booking not found")
     return booking
+
+
+@router.post("/{booking_id}/cancel", response_model=BookingRead)
+async def cancel(booking_id: UUID, db: AsyncSession = Depends(get_db)):
+    async with db.begin():
+        booking = await cancel_booking(db, booking_id)
+    return booking
+
+
+@router.get("/{booking_id}/calendar-events")
+async def calendar_events(booking_id: UUID, db: AsyncSession = Depends(get_db)):
+    if await db.get(Booking, booking_id) is None:
+        raise NotFound("Booking not found")
+    records = (await db.scalars(select(CalendarEventSyncLog)
+        .where(CalendarEventSyncLog.booking_id == booking_id)
+        .order_by(CalendarEventSyncLog.processed_at))).all()
+    return [{"event_id": r.google_event_id, "action": r.action, "at": r.processed_at} for r in records]

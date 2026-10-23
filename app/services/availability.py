@@ -1,63 +1,44 @@
-"""
-Availability service: CRUD for slots and blocks that a consultant offers.
-Each slot can later be booked; blocks are reserved (e.g. lunch) and never bookable.
-"""
-from datetime import datetime
+"""Serialize slot creation per consultant and reject overlapping intervals."""
+from datetime import datetime, timezone
 from uuid import UUID
-
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.availability import AvailabilitySlot, SlotType
-from app.schemas.availability import AvailabilitySlotCreate, AvailabilitySlotRead
+from app.models.consultant import Consultant
+from app.schemas.availability import AvailabilitySlotCreate
+from app.services.errors import Conflict, NotFound
 
 
-async def create_slot(
-    db: AsyncSession, consultant_id: UUID, slot_in: AvailabilitySlotCreate
-) -> AvailabilitySlot:
-    """
-    Create a new availability slot or block.
-    Validates that end_time is after start_time.
-    """
-    if slot_in.end_time <= slot_in.start_time:
-        raise ValueError("end_time must be after start_time")
-
-    slot = AvailabilitySlot(
-        consultant_id=consultant_id,
-        start_time=slot_in.start_time,
-        end_time=slot_in.end_time,
-        type=slot_in.type,
+async def create_slot(db: AsyncSession, consultant_id: UUID, slot_in: AvailabilitySlotCreate):
+    # A write locks the profile on both PostgreSQL and SQLite, including an empty schedule.
+    locked = await db.scalar(
+        update(Consultant).where(Consultant.id == consultant_id, Consultant.is_active.is_(True))
+        .values(is_active=Consultant.is_active).returning(Consultant.id)
     )
+    if locked is None:
+        raise NotFound("Active consultant not found")
+    if slot_in.start_time <= datetime.now(timezone.utc):
+        raise Conflict("Slots must start in the future")
+    overlap = await db.scalar(select(AvailabilitySlot.id).where(
+        AvailabilitySlot.consultant_id == consultant_id,
+        AvailabilitySlot.start_time < slot_in.end_time,
+        AvailabilitySlot.end_time > slot_in.start_time,
+    ).limit(1))
+    if overlap:
+        raise Conflict("Slot overlaps an existing slot or block")
+    slot = AvailabilitySlot(consultant_id=consultant_id, **slot_in.model_dump())
     db.add(slot)
     await db.flush()
-    await db.refresh(slot)
     return slot
 
 
-async def get_available_slots(
-    db: AsyncSession, consultant_id: UUID
-) -> list[AvailabilitySlot]:
-    """
-    Return all bookable slots that are not yet booked for a consultant.
-    """
-    query = select(AvailabilitySlot).where(
+async def get_available_slots(db: AsyncSession, consultant_id: UUID):
+    consultant = await db.get(Consultant, consultant_id)
+    if consultant is None or not consultant.is_active:
+        raise NotFound("Active consultant not found")
+    return (await db.scalars(select(AvailabilitySlot).where(
         AvailabilitySlot.consultant_id == consultant_id,
         AvailabilitySlot.type == SlotType.SLOT,
-        AvailabilitySlot.is_booked == False,
-    )
-    result = await db.execute(query)
-    return result.scalars().all()
-
-
-async def mark_slot_booked(db: AsyncSession, slot_id: UUID) -> None:
-    """
-    Atomically mark a slot as booked.
-    Should be called inside a transaction with SELECT FOR UPDATE to avoid races.
-    """
-    slot = await db.get(AvailabilitySlot, slot_id)
-    if not slot:
-        raise ValueError("Slot not found")
-    if slot.is_booked:
-        raise ValueError("Slot already booked")
-    slot.is_booked = True
-    db.add(slot)
+        AvailabilitySlot.is_booked.is_(False),
+        AvailabilitySlot.start_time > datetime.now(timezone.utc),
+    ).order_by(AvailabilitySlot.start_time))).all()

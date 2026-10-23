@@ -1,20 +1,14 @@
-# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 .env
-.venv
+.venv*/
 venv/
-
-# IDE
+.uv-cache/
+.pytest_cache/
+*.db
+*.db-shm
+*.db-wal
 .vscode/
 .idea/
-
-# Docker
-.docker/
-
-# Alembic
-alembic/versions/*.pyc
-
-# OS
 .DS_Store

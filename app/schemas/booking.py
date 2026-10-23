@@ -1,17 +1,18 @@
-from pydantic import BaseModel, EmailStr
-from uuid import UUID
 from datetime import datetime
-from typing import Optional
+from uuid import UUID
+from typing import Annotated
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
 from app.models.booking import BookingState
 
 
 class BookingCreate(BaseModel):
     slot_id: UUID
-    client_email: EmailStr
-    client_name: str
+    client_email: EmailStr = Field(max_length=255)
+    client_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 
 
 class BookingRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: UUID
     consultant_id: UUID
     slot_id: UUID
@@ -19,9 +20,6 @@ class BookingRead(BaseModel):
     client_name: str
     state: BookingState
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class BookingCreateResponse(BookingRead):

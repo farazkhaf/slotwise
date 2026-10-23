@@ -1,21 +1,15 @@
-"""
-Calendar event sync log – records every Google Calendar event change received via webhook.
-Used for debugging and idempotency.
-"""
+"""Durable audit trail of simulated calendar effects."""
 import uuid
-from datetime import datetime
-from sqlalchemy import Column, String, DateTime, ForeignKey
-from sqlalchemy.dialects.postgresql import UUID
-
-from app.core.database import Base
+from datetime import datetime, timezone
+from sqlalchemy import Column, ForeignKey, String, Uuid
+from app.core.database import Base, UTCDateTime
 
 
 class CalendarEventSyncLog(Base):
     __tablename__ = "calendar_event_sync_logs"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    booking_id = Column(UUID(as_uuid=True), ForeignKey("bookings.id"), nullable=True)
+    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+    booking_id = Column(Uuid, ForeignKey("bookings.id"))
     google_event_id = Column(String(255), nullable=False)
-    action = Column(String(50), nullable=False)  # created, updated, deleted
-    processed_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    payload = Column(String, nullable=True)  # JSON string of webhook body (sanitized)
+    action = Column(String(50), nullable=False)
+    processed_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    payload = Column(String)

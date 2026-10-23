@@ -9,7 +9,6 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = '001'
@@ -22,7 +21,7 @@ def upgrade() -> None:
     # Consultants
     op.create_table(
         'consultants',
-        sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column('id', sa.Uuid(), primary_key=True),
         sa.Column('email', sa.String(255), unique=True, nullable=False),
         sa.Column('name', sa.String(255), nullable=False),
         sa.Column('google_calendar_id', sa.String(255), nullable=True),
@@ -33,8 +32,8 @@ def upgrade() -> None:
     # Availability slots
     op.create_table(
         'availability_slots',
-        sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column('consultant_id', postgresql.UUID(as_uuid=True), sa.ForeignKey('consultants.id'), nullable=False),
+        sa.Column('id', sa.Uuid(), primary_key=True),
+        sa.Column('consultant_id', sa.Uuid(), sa.ForeignKey('consultants.id'), nullable=False),
         sa.Column('start_time', sa.DateTime(timezone=True), nullable=False),
         sa.Column('end_time', sa.DateTime(timezone=True), nullable=False),
         sa.Column('type', sa.Enum('slot', 'block', name='slottype'), nullable=False),
@@ -45,9 +44,9 @@ def upgrade() -> None:
     # Bookings
     op.create_table(
         'bookings',
-        sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column('consultant_id', postgresql.UUID(as_uuid=True), sa.ForeignKey('consultants.id'), nullable=False),
-        sa.Column('slot_id', postgresql.UUID(as_uuid=True), sa.ForeignKey('availability_slots.id'), unique=True, nullable=False),
+        sa.Column('id', sa.Uuid(), primary_key=True),
+        sa.Column('consultant_id', sa.Uuid(), sa.ForeignKey('consultants.id'), nullable=False),
+        sa.Column('slot_id', sa.Uuid(), sa.ForeignKey('availability_slots.id'), unique=True, nullable=False),
         sa.Column('client_email', sa.String(255), nullable=False),
         sa.Column('client_name', sa.String(255), nullable=False),
         sa.Column('state', sa.Enum('requested', 'paid', 'confirmed', 'cancelled', name='bookingstate'), nullable=False),
@@ -58,8 +57,8 @@ def upgrade() -> None:
     # Payments
     op.create_table(
         'payments',
-        sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column('booking_id', postgresql.UUID(as_uuid=True), sa.ForeignKey('bookings.id'), unique=True, nullable=False),
+        sa.Column('id', sa.Uuid(), primary_key=True),
+        sa.Column('booking_id', sa.Uuid(), sa.ForeignKey('bookings.id'), unique=True, nullable=False),
         sa.Column('stripe_session_id', sa.String(255), unique=True, nullable=False),
         sa.Column('amount', sa.Integer(), nullable=False),
         sa.Column('currency', sa.String(3), default='usd'),
@@ -70,8 +69,8 @@ def upgrade() -> None:
     # Calendar sync log
     op.create_table(
         'calendar_event_sync_logs',
-        sa.Column('id', postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column('booking_id', postgresql.UUID(as_uuid=True), sa.ForeignKey('bookings.id'), nullable=True),
+        sa.Column('id', sa.Uuid(), primary_key=True),
+        sa.Column('booking_id', sa.Uuid(), sa.ForeignKey('bookings.id'), nullable=True),
         sa.Column('google_event_id', sa.String(255), nullable=False),
         sa.Column('action', sa.String(50), nullable=False),
         sa.Column('processed_at', sa.DateTime(timezone=True)),
@@ -85,5 +84,6 @@ def downgrade() -> None:
     op.drop_table('bookings')
     op.drop_table('availability_slots')
     op.drop_table('consultants')
-    op.execute('DROP TYPE IF EXISTS slottype')
-    op.execute('DROP TYPE IF EXISTS bookingstate')
+    if op.get_bind().dialect.name == 'postgresql':
+        op.execute('DROP TYPE IF EXISTS slottype')
+        op.execute('DROP TYPE IF EXISTS bookingstate')

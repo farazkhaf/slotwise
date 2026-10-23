@@ -1,15 +1,9 @@
-"""
-Availability slots – time blocks a consultant makes available for booking.
-A slot can be a 'slot' (bookable) or a 'block' (non-bookable, like lunch).
-"""
-import uuid
-from datetime import datetime
-from sqlalchemy import Column, String, DateTime, Enum, ForeignKey
-from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
-
-from app.core.database import Base
+"""Explicit non-overlapping slots and unavailable blocks."""
 import enum
+import uuid
+from sqlalchemy import Boolean, CheckConstraint, Column, Enum, ForeignKey, String, Uuid
+from sqlalchemy.orm import relationship
+from app.core.database import Base, UTCDateTime
 
 
 class SlotType(str, enum.Enum):
@@ -19,14 +13,16 @@ class SlotType(str, enum.Enum):
 
 class AvailabilitySlot(Base):
     __tablename__ = "availability_slots"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    consultant_id = Column(UUID(as_uuid=True), ForeignKey("consultants.id"), nullable=False, index=True)
-    start_time = Column(DateTime(timezone=True), nullable=False)
-    end_time = Column(DateTime(timezone=True), nullable=False)
-    type = Column(Enum(SlotType), default=SlotType.SLOT, nullable=False)
-    is_booked = Column(Boolean, default=False)
-    google_event_id = Column(String(255), nullable=True)   # synced calendar event
+    __table_args__ = (
+        CheckConstraint("end_time > start_time", name="ck_slot_interval"),
+    )
+    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+    consultant_id = Column(Uuid, ForeignKey("consultants.id"), nullable=False, index=True)
+    start_time = Column(UTCDateTime, nullable=False)
+    end_time = Column(UTCDateTime, nullable=False)
+    type = Column(Enum(SlotType, values_callable=lambda e: [v.value for v in e]), default=SlotType.SLOT, nullable=False)
+    is_booked = Column(Boolean, default=False, nullable=False)
+    google_event_id = Column(String(255))
 
     consultant = relationship("Consultant", back_populates="slots")
-    booking = relationship("Booking", back_populates="slot", uselist=False)
+    bookings = relationship("Booking", back_populates="slot")

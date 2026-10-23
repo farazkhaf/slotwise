@@ -1,48 +1,46 @@
-"""
-FastAPI application with mounted routers, middleware, health checks,
-and OpenAPI documentation.
-"""
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+"""Slotwise local booking demo. All provider effects are simulated."""
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
+from app.core.database import engine
+from app.routers import bookings, consultants, demo, webhooks
+from app.services.errors import Conflict, NotFound
 
-from app.routers import consultants, bookings, webhooks
-from app.core.database import engine, Base
+
+@asynccontextmanager
+async def lifespan(app):
+    yield
+    await engine.dispose()
+
 
 app = FastAPI(
-    title="Slotwise — Consultant Booking & Availability API",
-    description="Backend for managing consultant availability and client bookings with Google Calendar sync and Stripe payments.",
-    version="0.1.0",
+    title="Slotwise - Booking API Demo",
+    description="A local consultation booking demo with simulated payments and calendar events. No real charges or calendar access.",
+    version="0.2.0",
+    lifespan=lifespan,
 )
-
-# CORS middleware (tighten in production)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Mount routers
 app.include_router(consultants.router, prefix="/consultants", tags=["Consultants"])
 app.include_router(bookings.router, prefix="/bookings", tags=["Bookings"])
 app.include_router(webhooks.router, prefix="/webhooks", tags=["Webhooks"])
+app.include_router(demo.router, prefix="/demo", tags=["Demo"])
 
 
-@app.on_event("startup")
-async def startup():
-    """
-    Startup event: creates database tables (if not using migrations).
-    In production, use Alembic migrations instead of create_all.
-    """
-    # For development only – create tables automatically
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+@app.exception_handler(NotFound)
+async def not_found(request: Request, exc: NotFound):
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(Conflict)
+async def conflict(request: Request, exc: Conflict):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error(request: Request, exc: IntegrityError):
+    return JSONResponse(status_code=409, content={"detail": "Conflicting record"})
 
 
 @app.get("/health", tags=["Health"])
 async def health():
-    """
-    Health check endpoint.
-    """
-    return {"status": "ok"}
+    return {"status": "ok", "mode": "demo"}

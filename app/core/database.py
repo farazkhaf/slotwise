@@ -1,42 +1,47 @@
-"""
-Async SQLAlchemy engine and session management for PostgreSQL.
-We use asyncpg driver and provide a dependency to obtain a session.
-"""
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+"""Shared async sessions; routes own transaction boundaries."""
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, event
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.types import TypeDecorator
 
 from app.core.config import settings
 
-# Create async engine from DATABASE_URL
-engine = create_async_engine(
-    settings.DATABASE_URL,
-    echo=settings.APP_ENV == "development",
-    pool_size=20,
-    max_overflow=10,
-)
+engine = create_async_engine(settings.DATABASE_URL)
+if engine.dialect.name == "sqlite":
+    @event.listens_for(engine.sync_engine, "connect")
+    def configure_sqlite(connection, _):
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=10000")
+        cursor.close()
 
-# Session factory bound to the engine
-async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+async_session = async_sessionmaker(engine, expire_on_commit=False)
 
 
 class Base(DeclarativeBase):
-    """
-    Base class for all SQLAlchemy models.
-    """
     pass
 
 
-async def get_db() -> AsyncSession:  # type: ignore
-    """
-    FastAPI dependency that yields an async database session.
-    Usage: db: AsyncSession = Depends(get_db)
-    """
+class UTCDateTime(TypeDecorator):
+    """SQLite drops timezone information; always return UTC-aware datetimes."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is not None:
+            if value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError("Timezone-aware datetime required")
+            return value.astimezone(timezone.utc)
+        return value
+
+    def process_result_value(self, value, dialect):
+        if value is not None:
+            return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        return value
+
+
+async def get_db():
     async with async_session() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
+        yield session
